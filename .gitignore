@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Local model weights & cache
+models/
+*.onnx
+*.bin
+*.gguf
+.cache/
+
+# Telemetry & runtime logs
+logs/
+*.log
+telemetry_*.csv
+telemetry_*.json
+scene_memory.db
+
+# OS & Editor junk
+.DS_Store
+__MACOSX/
+.vscode/
+.idea/
+*.swp
