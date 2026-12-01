@@ -8,17 +8,17 @@ import zmq
 
 from vla_core.action_protocol import BodyCommand, LightCommand, PORT_BODY_CMD
 
-# Soft limits (rad) and max velocities (rad/s) directly from dummy_lamp_5dof.urdf
-JOINT_SPECS: Dict[str, tuple[float, float, float]] = {
-    "base_yaw_joint":       (-2.45, 2.45, 1.50),
-    "shoulder_pitch_joint": (-0.65, 0.95, 0.95),
-    "elbow_pitch_joint":    (-1.70, 0.30, 1.15),
-    "neck_yaw_joint":       (-1.25, 1.25, 1.60),
-    "head_pitch_joint":     (-0.80, 0.60, 1.45),
+# (soft_lower, soft_upper, max_velocity, max_effort) from dummy_lamp_5dof.urdf
+JOINT_SPECS: Dict[str, tuple[float, float, float, float]] = {
+    "base_yaw_joint":       (-2.45, 2.45, 1.50,  6.0),
+    "shoulder_pitch_joint": (-0.65, 0.95, 0.95, 12.0),
+    "elbow_pitch_joint":    (-1.70, 0.30, 1.15,  9.0),
+    "neck_yaw_joint":       (-1.25, 1.25, 1.60,  3.5),
+    "head_pitch_joint":     (-0.80, 0.60, 1.45,  3.2),
 }
 
 PRESET_POSES: Dict[str, List[float]] = {
-    "idle_pose":      [0.00, -0.35, -0.90,  0.00, -0.30],
+    "idle_pose":      [0.00, -0.20, -0.70,  0.00, -0.20],
     "engage_pose":    [0.00,  0.15, -0.45,  0.00,  0.10],
     "listen_pose":    [0.00,  0.25, -0.50,  0.15,  0.15],
     "think_pose":     [0.15,  0.05, -0.60, -0.25,  0.25],
@@ -31,11 +31,12 @@ class KinematicActuator:
         self.client = p.connect(p.GUI)
         p.setAdditionalSearchPath(pybullet_data.getDataPath())
         p.setGravity(0, 0, -9.81)
+        p.setTimeStep(1.0 / 50.0)
         p.loadURDF("plane.urdf")
         p.resetDebugVisualizerCamera(
-            cameraDistance=1.1,
-            cameraYaw=45,
-            cameraPitch=-25,
+            cameraDistance=1.05,
+            cameraYaw=-75,
+            cameraPitch=-20,
             cameraTargetPosition=[0, 0, 0.3],
         )
 
@@ -58,9 +59,12 @@ class KinematicActuator:
         self.gesture_start = 0.0
         self.gesture_duration = 0.9
 
+        # Start upright in idle_pose so it doesn't slump on frame 1
+        for name, pos in zip(self.joint_names, self.base_targets):
+            p.resetJointState(self.robot_id, self.joint_indices[name], pos)
+
         self._apply_light(LightCommand(intensity=0.25))
 
-        # ZMQ SUB socket listening for BodyCommand from vla_policy
         self.ctx = zmq.Context()
         self.sub = self.ctx.socket(zmq.SUB)
         self.sub.bind(f"tcp://127.0.0.1:{zmq_port}")
@@ -68,7 +72,7 @@ class KinematicActuator:
 
     @staticmethod
     def _clamp(name: str, val: float) -> float:
-        lo, hi, _ = JOINT_SPECS[name]
+        lo, hi, _, _ = JOINT_SPECS[name]
         return max(lo, min(hi, val))
 
     def _apply_light(self, light: LightCommand) -> None:
@@ -119,7 +123,7 @@ class KinematicActuator:
         return targets
 
     def run(self) -> None:
-        dt = 1.0 / 50.0  # 50 Hz control loop
+        dt = 1.0 / 50.0
         print(f"[KinematicActuator] 50 Hz loop active on tcp://127.0.0.1:{PORT_BODY_CMD}")
         while p.isConnected():
             try:
@@ -134,14 +138,16 @@ class KinematicActuator:
             targets = self._compute_targets()
             for name, target in zip(self.joint_names, targets):
                 idx = self.joint_indices[name]
-                _, _, max_vel = JOINT_SPECS[name]
+                _, _, max_vel, max_effort = JOINT_SPECS[name]
                 p.setJointMotorControl2(
                     self.robot_id,
                     idx,
                     controlMode=p.POSITION_CONTROL,
                     targetPosition=target,
-                    maxVelocity=max_vel * 0.8,  # 80% velocity cap for smooth physical motion
-                    force=8.0,
+                    maxVelocity=max_vel * 0.8,
+                    force=max_effort * 2.0,
+                    positionGain=0.4,
+                    velocityGain=1.0,
                 )
 
             p.stepSimulation()

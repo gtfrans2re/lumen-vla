@@ -110,12 +110,32 @@ class GazeDetector:
 
 
 class VLMPerceptionService:
-    def __init__(self, camera_index: int = 0) -> None:
-        self.cap = cv2.VideoCapture(camera_index)
-        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-        self.cap.set(cv2.CAP_PROP_FPS, 30)
+    @staticmethod
+    def _open_camera() -> cv2.VideoCapture:
+        env_idx = os.getenv("CAMERA_INDEX")
+        if env_idx is not None:
+            candidates = [int(env_idx)]
+        else:
+            # Scan existing /dev/video* nodes (USB cameras often appear at higher indices)
+            devs = sorted(Path("/dev").glob("video*"), key=lambda p: int(p.name.replace("video", "")), reverse=True)
+            candidates = [int(p.name.replace("video", "")) for p in devs if p.name.replace("video", "").isdigit()]
 
+        for idx in candidates:
+            cap = cv2.VideoCapture(idx, cv2.CAP_V4L2)
+            if cap.isOpened():
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+                cap.set(cv2.CAP_PROP_FPS, 30)
+                ok, _ = cap.read()
+                if ok:
+                    print(f"[VLMPerception] Opened camera at /dev/video{idx}")
+                    return cap
+            cap.release()
+
+        raise RuntimeError("No readable V4L2 camera found. Set CAMERA_INDEX=<N> or check /dev/video*.")
+
+    def __init__(self) -> None:
+        self.cap = self._open_camera()
         self.detector = GazeDetector()
         self.latest_frame: Optional[np.ndarray] = None
         self.frame_lock = threading.Lock()
